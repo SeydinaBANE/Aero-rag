@@ -3,12 +3,13 @@
 > Aviation Regulatory Intelligence — RAG-powered Q&A API with source citations
 
 [![CI](https://github.com/SeydinaBANE/aerorag/actions/workflows/ci.yml/badge.svg)](https://github.com/SeydinaBANE/aerorag/actions/workflows/ci.yml)
+[![CD](https://github.com/SeydinaBANE/aerorag/actions/workflows/cd.yml/badge.svg)](https://github.com/SeydinaBANE/aerorag/actions/workflows/cd.yml)
 [![Python](https://img.shields.io/badge/python-3.12-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![LangChain](https://img.shields.io/badge/LangChain-1.x-1C3C3C?logo=langchain&logoColor=white)](https://langchain.com/)
+[![LangChain](https://img.shields.io/badge/LangChain-0.3-1C3C3C?logo=langchain&logoColor=white)](https://langchain.com/)
 [![pgvector](https://img.shields.io/badge/pgvector-PostgreSQL-336791?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](https://github.com/SeydinaBANE/aerorag)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://ghcr.io/seydinabane/aerorag)
+[![Coverage](https://img.shields.io/badge/coverage-%E2%89%A580%25-brightgreen)](https://github.com/SeydinaBANE/aerorag)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-FAB040?logo=pre-commit&logoColor=white)](https://pre-commit.com/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![mypy](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
@@ -43,7 +44,7 @@ POST /v1/query
 └───────────────┬─────────────────────┘
                 │ LangChain LCEL
     ┌───────────▼───────────┐
-    │  pgvector (Postgres)  │  ← HuggingFace embeddings
+    │  pgvector (Postgres)  │  ← HuggingFace embeddings (CPU)
     └───────────────────────┘
                 │
     ┌───────────▼───────────┐
@@ -63,12 +64,13 @@ Ingestion (Airflow @daily):
 | API | FastAPI + uvicorn |
 | RAG chain | LangChain LCEL |
 | LLM | OpenRouter (Claude, GPT-4o…) |
-| Embeddings | `sentence-transformers/all-mpnet-base-v2` |
+| Embeddings | `sentence-transformers/all-mpnet-base-v2` (768-dim, CPU) |
 | Vector DB | pgvector (PostgreSQL 16) |
 | Orchestration | Apache Airflow |
-| Infra | Docker + docker-compose |
+| Infra | Docker multi-stage + docker-compose |
 | Quality | ruff · mypy strict · bandit · pre-commit |
-| CI | GitHub Actions |
+| CI | GitHub Actions (lint + security + tests) |
+| CD | GitHub Actions → GHCR (`ghcr.io/seydinabane/aerorag`) |
 
 ---
 
@@ -107,9 +109,31 @@ curl -X POST http://localhost:8000/v1/query \
 ### Run tests
 
 ```bash
-make test    # 24 tests, 91% coverage
+make test    # 17 tests, ≥80% coverage gate
 make lint    # ruff + mypy + bandit + detect-secrets
 make audit   # pip-audit + bandit security scan
+```
+
+---
+
+## Docker
+
+### Pull the published image
+
+```bash
+docker pull ghcr.io/seydinabane/aerorag:latest
+docker run -p 8000:8000 \
+  -e OPENROUTER_API_KEY=sk-... \
+  -e DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/aerorag \
+  ghcr.io/seydinabane/aerorag:latest
+```
+
+The image pre-bakes the HuggingFace embedding model — no internet access required at startup.
+
+### Build locally
+
+```bash
+docker compose -f infra/docker-compose.yml --env-file .env up -d
 ```
 
 ---
@@ -131,9 +155,10 @@ aerorag/
 │   ├── loaders/         # EASA + FAA PDF loaders
 │   ├── pipeline.py      # chunk → embed → upsert (idempotent)
 │   └── dags/            # Airflow DAG (@daily)
-├── tests/               # 24 tests (unit + integration)
-├── infra/               # Dockerfile, docker-compose
+├── tests/               # 17 tests (unit + integration)
+├── infra/               # Dockerfile (multi-stage), docker-compose
 ├── scripts/seed_db.py   # dev seed data
+├── .github/workflows/   # ci.yml + cd.yml
 ├── Makefile
 └── pyproject.toml
 ```
@@ -142,15 +167,17 @@ aerorag/
 
 ## Environment variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `OPENROUTER_API_KEY` | ✅ | OpenRouter API key |
-| `POSTGRES_PASSWORD` | ✅ | Postgres password |
-| `DATABASE_URL` | ✅ | `postgresql+asyncpg://user:pass@host:5432/db` |
-| `OPENROUTER_MODEL` | — | Default: `anthropic/claude-sonnet-4-6` |
-| `EMBEDDING_MODEL` | — | Default: `sentence-transformers/all-mpnet-base-v2` |
-| `RETRIEVER_TOP_K` | — | Default: `5` |
-| `RATE_LIMIT` | — | Default: `20/minute` |
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `OPENROUTER_API_KEY` | ✅ | — | OpenRouter API key |
+| `POSTGRES_PASSWORD` | ✅ | — | Postgres password (docker-compose only) |
+| `DATABASE_URL` | ✅ | — | `postgresql+asyncpg://user:pass@host:5432/db` |
+| `OPENROUTER_MODEL` | — | `anthropic/claude-sonnet-4-6` | LLM model via OpenRouter |
+| `EMBEDDING_MODEL` | — | `sentence-transformers/all-mpnet-base-v2` | HuggingFace embedding model |
+| `RETRIEVER_TOP_K` | — | `5` | Number of chunks retrieved per query |
+| `RETRIEVER_SCORE_THRESHOLD` | — | `0.5` | Minimum similarity score to include a chunk |
+| `RATE_LIMIT` | — | `20/minute` | Per-IP rate limit |
+| `CORS_ORIGINS` | — | `["http://localhost:3000"]` | Allowed CORS origins |
 
 See `.env.example` for the full list.
 
