@@ -1,0 +1,29 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+      target: builder
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ../app:/app/app
+      - ../ingestion:/app/ingestion
+    environment:
+      - LOG_LEVEL=debug
+
+  airflow:
+    image: apache/airflow:2.10.0
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://aerorag:${POSTGRES_PASSWORD}@db/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    env_file:
+      - ../.env
+    volumes:
+      - ../ingestion/dags:/opt/airflow/dags
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: standalone
