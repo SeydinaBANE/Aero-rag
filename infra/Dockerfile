@@ -38,8 +38,8 @@ SentenceTransformer('sentence-transformers/all-mpnet-base-v2')"
 # ── Runtime ──────────────────────────────────────────────────────────────────
 FROM python:3.12-slim@sha256:090ba77e2958f6af52a5341f788b50b032dd4ca28377d2893dcf1ecbdfdfe203 AS runtime
 
-RUN addgroup --system appgroup \
-    && adduser --system --ingroup appgroup --home /home/appuser --create-home appuser
+RUN groupadd --system appgroup \
+    && useradd --system --gid appgroup --create-home --home-dir /home/appuser --shell /usr/sbin/nologin appuser
 
 WORKDIR /app
 
