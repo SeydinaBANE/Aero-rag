@@ -73,6 +73,10 @@ def _deduplicate(docs: list[Document], vectorstore: PGVector) -> list[Document]:
 
 
 def run(source_names: list[str]) -> dict[str, int]:
+    for name in source_names:
+        if name not in SOURCES:
+            raise ValueError(f"Unknown source: {name}. Available: {list(SOURCES)}")
+
     embeddings = build_embeddings()
     vectorstore = PGVector(
         embeddings=embeddings,
@@ -84,9 +88,6 @@ def run(source_names: list[str]) -> dict[str, int]:
     stats: dict[str, int] = {}
 
     for name in source_names:
-        if name not in SOURCES:
-            raise ValueError(f"Unknown source: {name}. Available: {list(SOURCES)}")
-
         loader = SOURCES[name]
         logger.info("Loading source: %s", name)
         raw_docs = loader.load()
