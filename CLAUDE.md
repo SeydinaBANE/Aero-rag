@@ -90,6 +90,56 @@ Integration tests spin a real `pgvector/pgvector:pg16` container via `testcontai
 
 Coverage must stay at or above **80%** (`fail_under = 80` in `pyproject.toml`).
 
+## Deployment
+
+### CD pipeline
+
+The CD workflow (`.github/workflows/cd.yml`) triggers automatically after CI passes on `main`. It builds the Docker image and pushes it to GitHub Container Registry:
+
+```
+ghcr.io/seydinabane/aerorag:latest
+ghcr.io/seydinabane/aerorag:sha-<short-sha>
+```
+
+The image embeds the HuggingFace embedding model — no network access needed at startup. Docker layer caching (`type=gha`) keeps re-builds fast after the first run.
+
+### Running the published image
+
+```bash
+docker pull ghcr.io/seydinabane/aerorag:latest
+docker run -p 8000:8000 \
+  -e OPENROUTER_API_KEY=... \
+  -e DATABASE_URL=postgresql+asyncpg://... \
+  ghcr.io/seydinabane/aerorag:latest
+```
+
+### Other deployment targets (not yet automated)
+
+**Fly.io** — add a `fly.toml` at repo root, store `FLY_API_TOKEN` as a GitHub secret, then append to the CD job:
+```yaml
+- uses: superfly/flyctl-actions/setup-flyctl@master
+- run: flyctl deploy --image ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+  env:
+    FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+```
+
+**Render** — set up a web service pointing to the GHCR image, copy the Deploy Hook URL into a `RENDER_DEPLOY_HOOK_URL` secret, then append:
+```yaml
+- run: curl -fsSL "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+```
+
+**VPS / SSH** — store `SSH_HOST`, `SSH_USER`, `SSH_KEY` as secrets, then append:
+```yaml
+- uses: appleboy/ssh-action@v1
+  with:
+    host: ${{ secrets.SSH_HOST }}
+    username: ${{ secrets.SSH_USER }}
+    key: ${{ secrets.SSH_KEY }}
+    script: |
+      docker pull ghcr.io/${{ github.repository }}:latest
+      docker compose -f /opt/aerorag/infra/docker-compose.yml up -d app
+```
+
 ## Adding a new document source
 
 1. Create `ingestion/loaders/your_source.py` implementing `load() -> list[Document]`; set `content_hash` in each document's metadata for deduplication.
