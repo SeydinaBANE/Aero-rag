@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from langchain_core.prompts import ChatPromptTemplate
+from app.domain.models import RetrievedChunk
 
 SYSTEM_PROMPT = """\
 You are AeroRAG, an expert aviation regulatory assistant.
@@ -17,9 +17,9 @@ Context:
 {context}
 """
 
-RAG_PROMPT = ChatPromptTemplate.from_messages(
-    [
-        ("system", SYSTEM_PROMPT),
-        ("human", "{input}"),
-    ]
-)
+
+def format_citation_context(chunks: list[RetrievedChunk]) -> str:
+    return "\n\n".join(
+        f"[{chunk.source}, p.{chunk.page if chunk.page is not None else '?'}]\n{chunk.content}"
+        for chunk in chunks
+    )

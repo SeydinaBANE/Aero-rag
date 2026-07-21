@@ -69,7 +69,10 @@ select = [
     "ASYNC",    # flake8-async
     "RUF",      # ruff-specific
 ]
-ignore = ["ANN101", "ANN102", "ANN401", "S101"]  # self/cls annotations, Any in returns, assert in tests
+ignore = ["ANN101", "ANN401", "S101"]  # self/cls annotations, Any in returns, assert in tests
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "ANN"]

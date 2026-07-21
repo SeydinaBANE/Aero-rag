@@ -37,22 +37,37 @@ POST /v1/query
 
 ## Architecture
 
-```
-┌─────────────────────────────────────┐
-│          FastAPI  :8000             │
-│  POST /v1/query   GET /health       │
-└───────────────┬─────────────────────┘
-                │ LangChain LCEL
-    ┌───────────▼───────────┐
-    │  pgvector (Postgres)  │  ← HuggingFace embeddings (CPU)
-    └───────────────────────┘
-                │
-    ┌───────────▼───────────┐
-    │   OpenRouter API      │  ← Claude / GPT-4o / ...
-    └───────────────────────┘
+Hexagonal architecture — domain logic is isolated from infrastructure:
 
-Ingestion (Airflow @daily):
-  EASA/FAA PDFs → parse → chunk(512) → embed → upsert
+```
+                    ┌──────────────────────────────┐
+                    │     Inbound Adapters          │
+                    │   FastAPI (/v1/query, /health)│
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼───────────────┐
+                    │     Application Services      │
+                    │  RagQueryService              │
+                    │  IngestionService             │
+                    └──────────────┬───────────────┘
+                                   │
+              ┌────────────────────┼────────────────────┐
+              │                    │                     │
+   ┌──────────▼──────┐  ┌─────────▼───────┐  ┌─────────▼───────┐
+   │  VectorStorePort │  │  ChatModelPort  │  │  ChunkerPort    │
+   └──────────┬──────┘  └─────────┬───────┘  └─────────┬───────┘
+              │                    │                     │
+   ┌──────────▼──────┐  ┌─────────▼───────┐  ┌─────────▼───────┐
+   │    Outbound      │  │    Outbound     │  │    Outbound     │
+   │  pgvector/PG     │  │  OpenRouter LLM │  │  LangChain      │
+   │  (LangChain)     │  │  (ChatOpenAI)   │  │  TextSplitter   │
+   └─────────────────┘  └─────────────────┘  └─────────────────┘
+
+   Domain layer (pure dataclasses, no framework deps):
+     SourceUrl · DocumentChunk · Answer · RetrievedChunk · HealthStatus
+
+Ingestion pipeline (Airflow @daily or CLI):
+  EASA/FAA PDFs → PdfUrlDocumentLoader → chunk(512) → dedup → upsert
 ```
 
 ---
@@ -140,25 +155,48 @@ docker compose -f infra/docker-compose.yml --env-file .env up -d
 
 ## Project structure
 
+Hexagonal architecture (ports & adapters):
+
 ```
 aerorag/
 ├── app/
-│   ├── main.py          # FastAPI app, /v1/query, /health
-│   ├── config.py        # pydantic-settings (env vars)
-│   ├── models.py        # QueryRequest / QueryResponse schemas
-│   ├── middleware.py    # correlation ID + structured logging
-│   └── rag/
-│       ├── chain.py     # LangChain LCEL pipeline
-│       ├── retriever.py # pgvector retriever
-│       └── prompts.py   # citation-enforcing system prompt
+│   ├── main.py                    # Composition root — FastAPI lifespan wiring
+│   ├── config.py                  # pydantic-settings (env vars)
+│   ├── middleware.py               # correlation ID + structured logging
+│   ├── domain/                     # Pure domain (entities, exceptions, prompts)
+│   │   ├── models.py              #   SourceUrl, DocumentChunk, Answer, etc.
+│   │   ├── exceptions.py          #   RagChainNotReadyError, LLMGenerationError, etc.
+│   │   └── prompts.py             #   citation-enforcing system prompt
+│   ├── ports/                      # Protocol interfaces (contracts)
+│   │   ├── vector_store.py        #   VectorStorePort
+│   │   ├── chat_model.py          #   ChatModelPort
+│   │   ├── chunker.py             #   ChunkerPort
+│   │   └── document_loader.py     #   DocumentLoaderPort
+│   ├── application/                # Use-case services (depend only on ports)
+│   │   ├── query_service.py       #   RagQueryService — retrieval + LLM generation
+│   │   └── ingestion_service.py   #   IngestionService — load + chunk + dedup + store
+│   └── adapters/
+│       ├── inbound/api/           # FastAPI handlers, schemas, error mapping
+│       │   ├── routers.py
+│       │   ├── schemas.py
+│       │   ├── dependencies.py
+│       │   ├── error_handlers.py
+│       │   └── rate_limit.py
+│       └── outbound/              # Infrastructure implementations
+│           ├── langchain_vectorstore.py   # pgvector adapter (VectorStorePort)
+│           ├── openrouter_chat_model.py   # OpenRouter LLM adapter (ChatModelPort)
+│           ├── langchain_chunker.py       # Text splitter adapter (ChunkerPort)
+│           └── pdf_document_loader.py     # PDF loader adapter (DocumentLoaderPort)
 ├── ingestion/
-│   ├── loaders/         # EASA + FAA PDF loaders
-│   ├── pipeline.py      # chunk → embed → upsert (idempotent)
-│   └── dags/            # Airflow DAG (@daily)
-├── tests/               # 17 tests (unit + integration)
-├── infra/               # Dockerfile (multi-stage), docker-compose
-├── scripts/seed_db.py   # dev seed data
-├── .github/workflows/   # ci.yml + cd.yml
+│   ├── pipeline.py                # CLI entry point — wires adapters → IngestionService
+│   ├── sources/                   # Document source definitions (SourceUrl dataclasses)
+│   │   ├── easa.py
+│   │   └── faa.py
+│   └── dags/                      # Airflow DAG (@daily)
+├── tests/                         # unit + integration tests
+├── infra/                         # Dockerfile (multi-stage), docker-compose
+├── scripts/seed_db.py             # dev seed data
+├── .github/workflows/             # ci.yml + cd.yml
 ├── Makefile
 └── pyproject.toml
 ```
