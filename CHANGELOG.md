@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- API key authentication (`X-API-Key` header, configurable via `API_KEYS` env, 401 on invalid)
+- LLM retry with tenacity (exponential backoff, 3 attempts on RateLimit/Connection/Timeout errors)
+- Configurable LLM timeout (`LLM_TIMEOUT`, default 60s)
+- DB connection pool config (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `pool_pre_ping`)
+- Security headers middleware (HSTS, nosniff, DENY frame, XSS protection, Referrer-Policy)
+- Structured error logging via structlog in exception handlers
+- Fly.io deployment config (`fly.toml`) with auto-scaling and health checks
+- Trivy vulnerability scanner in CD pipeline
+- Coverage gate enforced in CI (`--cov-fail-under=80`)
+- `uv.lock` for reproducible builds
+- Fly.io deploy job in CD pipeline (uses `FLY_API_TOKEN` secret)
+
 ### Changed
 - Refactored to hexagonal architecture (ports & adapters): `app/domain/`, `app/ports/`, `app/application/`, `app/adapters/inbound|outbound/`
 - Removed dead code: old `ingestion/loaders/` (easa.py, faa.py) superseded by `PdfUrlDocumentLoader` adapter

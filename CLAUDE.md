@@ -21,6 +21,21 @@ make audit          # pip-audit + bandit security scan
 
 Copy `.env.example` → `.env` and fill in `OPENROUTER_API_KEY` and `POSTGRES_PASSWORD` before running.
 
+## Environment Variables
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `DATABASE_URL` | Yes | — | `postgresql+asyncpg://...` (async URL; sync rewrite happens internally) |
+| `POSTGRES_PASSWORD` | Yes | — | Postgres password for local dev |
+| `OPENROUTER_API_KEY` | Yes | — | OpenRouter API key |
+| `API_KEYS` | No | `""` (no auth) | Comma-separated API keys; `X-API-Key` header required when set |
+| `LLM_TIMEOUT` | No | `60` | LLM request timeout in seconds |
+| `DB_POOL_SIZE` | No | `5` | pgvector connection pool size |
+| `DB_MAX_OVERFLOW` | No | `10` | pgvector max overflow connections |
+| `RETRIEVER_SCORE_THRESHOLD` | No | `0.5` | Minimum similarity score for retrieval |
+| `CORS_ORIGINS` | No | `["*"]` | Allowed CORS origins |
+| `LOG_LEVEL` | No | `INFO` | Log level |
+
 Run a single test file or test:
 ```bash
 .venv/bin/pytest tests/test_api.py -k "test_health_ok" -v
@@ -132,15 +147,17 @@ docker run -p 8000:8000 \
   ghcr.io/seydinabane/aerorag:latest
 ```
 
-### Other deployment targets (not yet automated)
+### Fly.io deployment
 
-**Fly.io** — add a `fly.toml` at repo root, store `FLY_API_TOKEN` as a GitHub secret, then append to the CD job:
-```yaml
-- uses: superfly/flyctl-actions/setup-flyctl@master
-- run: flyctl deploy --image ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
-  env:
-    FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+The CD workflow also includes a Fly.io deploy job. Add `FLY_API_TOKEN` as a GitHub repository secret to enable automatic deploys after CI passes on `main`:
+
+```bash
+fly auth token   # generates the token to add as FLY_API_TOKEN secret
 ```
+
+The `fly.toml` at repo root configures a `performance-2x` VM with health checks, auto-scaling (0–3 instances), and persistent Postgres volume mounting.
+
+### Other deployment targets (not yet automated)
 
 **Render** — set up a web service pointing to the GHCR image, copy the Deploy Hook URL into a `RENDER_DEPLOY_HOOK_URL` secret, then append:
 ```yaml
