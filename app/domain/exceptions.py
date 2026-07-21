@@ -9,6 +9,10 @@ class LLMGenerationError(Exception):
     """Raised when the chat model fails to produce an answer."""
 
 
+class AuthenticationError(Exception):
+    """Raised when the API key is missing or invalid."""
+
+
 class UnknownIngestionSourceError(Exception):
     """Raised when an ingestion run is requested for an unregistered source name."""
 

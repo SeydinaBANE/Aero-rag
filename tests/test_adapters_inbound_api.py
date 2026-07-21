@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.adapters.inbound.api.auth import verify_api_key
 from app.adapters.inbound.api.dependencies import get_query_service
 from app.adapters.inbound.api.error_handlers import register_exception_handlers
 from app.adapters.inbound.api.schemas import (
@@ -16,7 +17,7 @@ from app.adapters.inbound.api.schemas import (
     QueryResponse,
     SourceDocument,
 )
-from app.domain.exceptions import LLMGenerationError, RagChainNotReadyError
+from app.domain.exceptions import AuthenticationError, LLMGenerationError, RagChainNotReadyError
 
 
 class TestQueryRequestSchema:
@@ -69,6 +70,42 @@ class TestGetQueryService:
         assert get_query_service(cast(Any, request)) is None
 
 
+class TestVerifyApiKey:
+    @pytest.mark.asyncio()
+    async def test_passes_when_no_keys_configured(self) -> None:
+        from unittest.mock import patch
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = []
+            await verify_api_key(x_api_key=None)
+
+    @pytest.mark.asyncio()
+    async def test_rejects_missing_key(self) -> None:
+        from unittest.mock import patch
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            with pytest.raises(AuthenticationError):
+                await verify_api_key(x_api_key=None)
+
+    @pytest.mark.asyncio()
+    async def test_rejects_invalid_key(self) -> None:
+        from unittest.mock import patch
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            with pytest.raises(AuthenticationError):
+                await verify_api_key(x_api_key="wrong-key")
+
+    @pytest.mark.asyncio()
+    async def test_accepts_valid_key(self) -> None:
+        from unittest.mock import patch
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            await verify_api_key(x_api_key="valid-key")
+
+
 class TestErrorHandlers:
     def test_rag_chain_not_ready_maps_to_503(self) -> None:
         app = FastAPI()
@@ -95,3 +132,16 @@ class TestErrorHandlers:
         response = client.get("/boom-llm")
 
         assert response.status_code == 502
+
+    def test_authentication_error_maps_to_401(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+
+        @app.get("/boom-auth")
+        def boom() -> None:
+            raise AuthenticationError()
+
+        client = TestClient(app, raise_server_exceptions=False)
+        response = client.get("/boom-auth")
+
+        assert response.status_code == 401

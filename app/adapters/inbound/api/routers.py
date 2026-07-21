@@ -6,6 +6,7 @@ from functools import partial
 
 from fastapi import APIRouter, Depends, Request
 
+from app.adapters.inbound.api.auth import verify_api_key
 from app.adapters.inbound.api.dependencies import get_query_service
 from app.adapters.inbound.api.rate_limit import limiter
 from app.adapters.inbound.api.schemas import (
@@ -27,6 +28,7 @@ router = APIRouter()
 async def query(
     request: Request,
     body: QueryRequest,
+    _auth: None = Depends(verify_api_key),
     query_service: RagQueryService | None = Depends(get_query_service),
 ) -> QueryResponse:
     if query_service is None:

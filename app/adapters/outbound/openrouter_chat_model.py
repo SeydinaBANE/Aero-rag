@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 from langchain_openai import ChatOpenAI
+from openai import APIConnectionError, APITimeoutError, RateLimitError
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from app.config import settings
 
@@ -20,8 +27,15 @@ class OpenRouterChatModel:
                 "X-Title": "AeroRAG",
             },
             temperature=0.0,
+            timeout=settings.llm_timeout,
         )
 
+    @retry(
+        retry=retry_if_exception_type((RateLimitError, APIConnectionError, APITimeoutError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=2, min=1, max=30),
+        reraise=True,
+    )
     def generate(self, *, system_prompt: str, question: str) -> str:
         response = self._llm.invoke([("system", system_prompt), ("human", question)])
         content = response.content

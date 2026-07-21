@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -106,6 +106,60 @@ class TestQueryEndpoint:
         )
 
         assert response.headers.get("X-Request-ID") == "test-id-123"
+
+
+class TestApiKeyAuth:
+    def test_query_without_api_key_when_required_returns_401(
+        self, client: TestClient, mock_query_service: MagicMock
+    ) -> None:
+        app.dependency_overrides[get_query_service] = lambda: mock_query_service
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            response = client.post("/v1/query", json={"question": "What is EASA Part-M?"})
+
+        assert response.status_code == 401
+
+    def test_query_with_wrong_api_key_returns_401(
+        self, client: TestClient, mock_query_service: MagicMock
+    ) -> None:
+        app.dependency_overrides[get_query_service] = lambda: mock_query_service
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            response = client.post(
+                "/v1/query",
+                json={"question": "What is EASA Part-M?"},
+                headers={"X-API-Key": "wrong-key"},
+            )
+
+        assert response.status_code == 401
+
+    def test_query_with_valid_api_key_returns_200(
+        self, client: TestClient, mock_query_service: MagicMock
+    ) -> None:
+        app.dependency_overrides[get_query_service] = lambda: mock_query_service
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = ["valid-key"]
+            response = client.post(
+                "/v1/query",
+                json={"question": "What is EASA Part-M?"},
+                headers={"X-API-Key": "valid-key"},
+            )
+
+        assert response.status_code == 200
+
+    def test_query_without_key_when_no_keys_configured_returns_200(
+        self, client: TestClient, mock_query_service: MagicMock
+    ) -> None:
+        app.dependency_overrides[get_query_service] = lambda: mock_query_service
+
+        with patch("app.adapters.inbound.api.auth.settings") as mock_settings:
+            mock_settings.api_keys = []
+            response = client.post("/v1/query", json={"question": "What is EASA Part-M?"})
+
+        assert response.status_code == 200
 
 
 class TestHealthEndpoint:

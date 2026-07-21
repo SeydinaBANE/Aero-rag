@@ -3,6 +3,7 @@ from __future__ import annotations
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_postgres import PGVector
+from sqlalchemy import Engine, create_engine
 
 from app.config import settings
 from app.domain.models import DocumentChunk, RetrievedChunk
@@ -13,6 +14,16 @@ COLLECTION_NAME = "aviation_docs"
 def sync_connection_string(database_url: str) -> str:
     url = database_url.removeprefix("postgresql+asyncpg://")
     return f"postgresql+psycopg://{url}"
+
+
+def _build_engine() -> Engine:
+    return create_engine(
+        sync_connection_string(settings.database_url),
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_recycle=3600,
+        pool_pre_ping=True,
+    )
 
 
 class LangchainPgVectorStore:
@@ -29,7 +40,7 @@ class LangchainPgVectorStore:
         return PGVector(
             embeddings=embeddings,
             collection_name=COLLECTION_NAME,
-            connection=sync_connection_string(settings.database_url),
+            connection=_build_engine(),
             use_jsonb=True,
         )
 
