@@ -63,11 +63,10 @@ class TestGetQueryService:
 
         assert result is fake_service
 
-    def test_raises_when_not_ready(self) -> None:
+    def test_returns_none_when_not_ready(self) -> None:
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(query_service=None)))
 
-        with pytest.raises(RagChainNotReadyError):
-            get_query_service(cast(Any, request))
+        assert get_query_service(cast(Any, request)) is None
 
 
 class TestErrorHandlers:

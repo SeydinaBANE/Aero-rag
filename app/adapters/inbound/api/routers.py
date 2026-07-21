@@ -7,6 +7,7 @@ from functools import partial
 from fastapi import APIRouter, Depends, Request
 
 from app.adapters.inbound.api.dependencies import get_query_service
+from app.adapters.inbound.api.rate_limit import limiter
 from app.adapters.inbound.api.schemas import (
     HealthResponse,
     QueryRequest,
@@ -15,17 +16,22 @@ from app.adapters.inbound.api.schemas import (
 )
 from app.application.query_service import RagQueryService
 from app.config import settings
+from app.domain.exceptions import RagChainNotReadyError
 from app.domain.models import Answer, HealthStatus
 
 router = APIRouter()
 
 
 @router.post("/v1/query", response_model=QueryResponse, tags=["RAG"])
+@limiter.limit(settings.rate_limit)
 async def query(
     request: Request,
     body: QueryRequest,
-    query_service: RagQueryService = Depends(get_query_service),
+    query_service: RagQueryService | None = Depends(get_query_service),
 ) -> QueryResponse:
+    if query_service is None:
+        raise RagChainNotReadyError("RAG chain not initialised")
+
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
 
     loop = asyncio.get_event_loop()
@@ -53,8 +59,11 @@ async def query(
 
 @router.get("/health", response_model=HealthResponse, tags=["Ops"])
 async def health(
-    query_service: RagQueryService = Depends(get_query_service),
+    query_service: RagQueryService | None = Depends(get_query_service),
 ) -> HealthResponse:
+    if query_service is None:
+        raise RagChainNotReadyError("RAG chain not initialised")
+
     loop = asyncio.get_event_loop()
     status: HealthStatus = await loop.run_in_executor(None, query_service.check_health)
     return HealthResponse(status=status.status, db=status.db, model=settings.openrouter_model)

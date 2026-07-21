@@ -1,23 +1,23 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
 
 import structlog
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 
+from app.adapters.inbound.api.error_handlers import register_exception_handlers
+from app.adapters.inbound.api.rate_limit import limiter
+from app.adapters.inbound.api.routers import router
+from app.adapters.outbound.langchain_vectorstore import LangchainPgVectorStore
+from app.adapters.outbound.openrouter_chat_model import OpenRouterChatModel
+from app.application.query_service import RagQueryService
 from app.config import settings
 from app.middleware import correlation_id_middleware
-from app.models import HealthResponse, QueryRequest, QueryResponse, SourceDocument
-from app.rag.chain import build_chain, build_vectorstore
 
 structlog.configure(
     wrapper_class=structlog.make_filtering_bound_logger(
@@ -33,18 +33,15 @@ structlog.configure(
 
 logger = structlog.get_logger()
 
-limiter = Limiter(key_func=get_remote_address, default_limits=[settings.rate_limit])
-
-_chain: Any = None
-_vectorstore: Any = None
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    global _chain, _vectorstore
     logger.info("startup", msg="Building vectorstore and RAG chain")
-    _vectorstore = build_vectorstore()
-    _chain = build_chain(_vectorstore)
+    vector_store = LangchainPgVectorStore()
+    chat_model = OpenRouterChatModel()
+    app.state.query_service = RagQueryService(
+        vector_store, chat_model, score_threshold=settings.retriever_score_threshold
+    )
     logger.info("startup", msg="Ready")
     yield
     logger.info("shutdown", msg="Shutting down")
@@ -61,7 +58,9 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
+app.state.query_service = None
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
+register_exception_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
@@ -71,51 +70,4 @@ app.add_middleware(
 )
 app.middleware("http")(correlation_id_middleware)
 
-
-@app.post("/v1/query", response_model=QueryResponse, tags=["RAG"])
-@limiter.limit(settings.rate_limit)
-async def query(request: Request, body: QueryRequest) -> QueryResponse:
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
-
-    if _chain is None:
-        raise HTTPException(status_code=503, detail="RAG chain not initialised")
-
-    try:
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, _chain.invoke, body.question)
-    except Exception as exc:
-        logger.error("rag_error", error=str(exc), request_id=request_id)
-        raise HTTPException(status_code=502, detail="LLM request failed") from exc
-
-    sources = [
-        SourceDocument(
-            doc=doc.metadata.get("source", "unknown"),
-            page=doc.metadata.get("page"),
-            excerpt=doc.page_content[:400],
-            score=doc.metadata.get("score"),
-        )
-        for doc in result.get("context", [])
-    ]
-
-    return QueryResponse(
-        answer=result["answer"],
-        sources=sources,
-        model=settings.openrouter_model,
-        request_id=request_id,
-    )
-
-
-@app.get("/health", response_model=HealthResponse, tags=["Ops"])
-async def health() -> HealthResponse:
-    db_status = "ok"
-    try:
-        if _vectorstore is not None:
-            _vectorstore.similarity_search("ping", k=1)
-    except Exception:
-        db_status = "degraded"
-
-    return HealthResponse(
-        status="ok" if db_status == "ok" else "degraded",
-        db=db_status,
-        model=settings.openrouter_model,
-    )
+app.include_router(router)
