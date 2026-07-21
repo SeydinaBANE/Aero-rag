@@ -8,6 +8,8 @@ from app.ports.vector_store import VectorStorePort
 
 
 class RagQueryService:
+    """Application service: orchestrates vector-store retrieval and LLM generation."""
+
     def __init__(
         self,
         vector_store: VectorStorePort,
@@ -20,6 +22,7 @@ class RagQueryService:
         self._score_threshold = score_threshold
 
     def answer(self, question: str, *, top_k: int) -> Answer:
+        """Retrieve relevant chunks and generate a cited answer."""
         chunks = self._vector_store.search(
             question, top_k=top_k, score_threshold=self._score_threshold
         )
@@ -33,6 +36,7 @@ class RagQueryService:
         return Answer(text=text, sources=chunks)
 
     def check_health(self) -> HealthStatus:
+        """Ping the vector store and return degraded/ok status."""
         try:
             self._vector_store.ping()
         except Exception:

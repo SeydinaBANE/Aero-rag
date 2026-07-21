@@ -11,10 +11,13 @@ from app.domain.models import DocumentChunk, SourceUrl
 
 
 class PdfUrlDocumentLoader:
+    """Downloads PDFs from URLs and parses them into DocumentChunks."""
+
     def __init__(self, sources: list[SourceUrl]) -> None:
         self._sources = sources
 
     def load(self) -> list[DocumentChunk]:
+        """Fetch and parse all configured source PDFs."""
         chunks: list[DocumentChunk] = []
         for source in self._sources:
             chunks.extend(self._fetch_and_parse(source))
@@ -22,6 +25,7 @@ class PdfUrlDocumentLoader:
 
     @staticmethod
     def _fetch_and_parse(source: SourceUrl) -> list[DocumentChunk]:
+        """Download a single PDF, parse its pages, and clean up the temp file."""
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
             tmp_path = Path(tmp.name)
             with httpx.Client(timeout=60, follow_redirects=True) as client:

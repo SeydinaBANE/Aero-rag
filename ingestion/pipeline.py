@@ -29,6 +29,7 @@ SOURCES: dict[str, DocumentLoaderPort] = {
 
 
 def run(source_names: list[str]) -> dict[str, int]:
+    """Wire adapters and run the ingestion pipeline for the given source names."""
     for name in source_names:
         if name not in SOURCES:
             raise UnknownIngestionSourceError(name, list(SOURCES))
@@ -42,6 +43,7 @@ def run(source_names: list[str]) -> dict[str, int]:
 
 
 def main() -> None:
+    """CLI entry point: parse args and run the ingestion pipeline."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="AeroRAG ingestion pipeline")
     parser.add_argument(

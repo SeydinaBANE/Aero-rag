@@ -19,6 +19,7 @@ Context:
 
 
 def format_citation_context(chunks: list[RetrievedChunk]) -> str:
+    """Format retrieved chunks into a citation block for the system prompt."""
     return "\n\n".join(
         f"[{chunk.source}, p.{chunk.page if chunk.page is not None else '?'}]\n{chunk.content}"
         for chunk in chunks

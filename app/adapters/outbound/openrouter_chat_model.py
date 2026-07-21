@@ -13,11 +13,14 @@ from app.config import settings
 
 
 class OpenRouterChatModel:
+    """OpenRouter LLM adapter implementing ChatModelPort with automatic retries."""
+
     def __init__(self, llm: ChatOpenAI | None = None) -> None:
         self._llm = llm or self._build_llm()
 
     @staticmethod
     def _build_llm() -> ChatOpenAI:
+        """Construct a ChatOpenAI client pointed at the OpenRouter API."""
         return ChatOpenAI(
             model=settings.openrouter_model,
             openai_api_base=settings.openrouter_base_url,
@@ -37,6 +40,11 @@ class OpenRouterChatModel:
         reraise=True,
     )
     def generate(self, *, system_prompt: str, question: str) -> str:
+        """Send a system+human message pair and return the response text.
+
+        Retries up to 3 times with exponential backoff on transient OpenAI errors
+        (rate limit, connection, timeout). Non-transient errors propagate immediately.
+        """
         response = self._llm.invoke([("system", system_prompt), ("human", question)])
         content = response.content
         return content if isinstance(content, str) else str(content)

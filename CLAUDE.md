@@ -29,11 +29,18 @@ Copy `.env.example` → `.env` and fill in `OPENROUTER_API_KEY` and `POSTGRES_PA
 | `POSTGRES_PASSWORD` | Yes | — | Postgres password for local dev |
 | `OPENROUTER_API_KEY` | Yes | — | OpenRouter API key |
 | `API_KEYS` | No | `""` (no auth) | Comma-separated API keys; `X-API-Key` header required when set |
+| `OPENROUTER_MODEL` | No | `anthropic/claude-sonnet-4-6` | LLM model via OpenRouter |
+| `OPENROUTER_BASE_URL` | No | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
+| `OPENROUTER_SITE_URL` | No | `https://aerorag.dev` | Referer header for OpenRouter |
+| `EMBEDDING_MODEL` | No | `sentence-transformers/all-mpnet-base-v2` | HuggingFace embedding model |
+| `EMBEDDING_DIMENSION` | No | `768` | Embedding vector dimension |
+| `RETRIEVER_TOP_K` | No | `5` | Number of chunks retrieved per query |
+| `RETRIEVER_SCORE_THRESHOLD` | No | `0.5` | Minimum similarity score for retrieval |
 | `LLM_TIMEOUT` | No | `60` | LLM request timeout in seconds |
 | `DB_POOL_SIZE` | No | `5` | pgvector connection pool size |
 | `DB_MAX_OVERFLOW` | No | `10` | pgvector max overflow connections |
-| `RETRIEVER_SCORE_THRESHOLD` | No | `0.5` | Minimum similarity score for retrieval |
-| `CORS_ORIGINS` | No | `["*"]` | Allowed CORS origins |
+| `RATE_LIMIT` | No | `20/minute` | Per-IP rate limit (slowapi) |
+| `CORS_ORIGINS` | No | `["http://localhost:3000"]` | Allowed CORS origins |
 | `LOG_LEVEL` | No | `INFO` | Log level |
 
 Run a single test file or test:
@@ -50,7 +57,7 @@ python -m ingestion.pipeline --source easa   # or faa, or all
 
 ### Request flow
 
-`POST /v1/query` → `app/adapters/inbound/api/routers.py` → `RagQueryService.answer()` (application layer) → `VectorStorePort.search()` fetches top-k chunks → `ChatModelPort.generate()` via OpenRouter LLM → domain `Answer` with citations → `QueryResponse` Pydantic schema.
+`POST /v1/query` → SecurityHeadersMiddleware → correlation_id_middleware → `verify_api_key` (API key check) → `app/adapters/inbound/api/routers.py` → `RagQueryService.answer()` (application layer) → `VectorStorePort.search()` fetches top-k chunks → `ChatModelPort.generate()` via OpenRouter LLM (with tenacity retry on transient errors) → domain `Answer` with citations → `QueryResponse` Pydantic schema.
 
 Wiring happens in `app/main.py` lifespan: outbound adapters (pgvector, OpenRouter) are instantiated and injected into `RagQueryService`. The query service is **synchronous** (LangChain/PGVector uses psycopg, not asyncpg) and is invoked via `asyncio.run_in_executor` to avoid blocking the event loop.
 
@@ -74,9 +81,9 @@ Wiring happens in `app/main.py` lifespan: outbound adapters (pgvector, OpenRoute
 |---|---|
 | `app/main.py` | Composition root — FastAPI lifespan, v1 router, rate limiting (slowapi) |
 | `app/config.py` | `Settings` (pydantic-settings) — all env vars validated at startup |
-| `app/middleware.py` | Correlation ID injection, structured request logging |
+| `app/middleware.py` | SecurityHeadersMiddleware, correlation ID injection, structured request logging |
 | `app/domain/models.py` | Pure dataclasses: `SourceUrl`, `DocumentChunk`, `Answer`, `RetrievedChunk`, `HealthStatus` |
-| `app/domain/exceptions.py` | `RagChainNotReadyError`, `LLMGenerationError`, `UnknownIngestionSourceError` |
+| `app/domain/exceptions.py` | `RagChainNotReadyError`, `LLMGenerationError`, `UnknownIngestionSourceError`, `AuthenticationError` |
 | `app/domain/prompts.py` | Citation-enforcing system prompt |
 | `app/ports/vector_store.py` | `VectorStorePort` — Protocol for search, add, dedup, ping |
 | `app/ports/chat_model.py` | `ChatModelPort` — Protocol for LLM generation |
@@ -89,6 +96,7 @@ Wiring happens in `app/main.py` lifespan: outbound adapters (pgvector, OpenRoute
 | `app/adapters/outbound/langchain_chunker.py` | Text splitter adapter (`ChunkerPort`) |
 | `app/adapters/outbound/pdf_document_loader.py` | PDF loader adapter (`DocumentLoaderPort`) |
 | `app/adapters/inbound/api/routers.py` | FastAPI endpoints (`/v1/query`, `/health`) |
+| `app/adapters/inbound/api/auth.py` | `verify_api_key` — FastAPI dependency for API key validation |
 | `app/adapters/inbound/api/schemas.py` | Pydantic request/response models |
 | `app/adapters/inbound/api/dependencies.py` | FastAPI DI for `RagQueryService` |
 | `app/adapters/inbound/api/error_handlers.py` | Maps domain exceptions to HTTP status codes |
@@ -104,6 +112,10 @@ Wiring happens in `app/main.py` lifespan: outbound adapters (pgvector, OpenRoute
 - All API endpoints under `/v1/` prefix
 - `structlog` for structured JSON logging — use `logger.bind(request_id=...)` for correlation
 - `X-Request-ID` header is accepted and echoed back in the response for tracing
+- LLM calls use tenacity retry with exponential backoff (3 attempts on RateLimit/Connection/Timeout errors)
+- DB connection pool uses `pool_pre_ping=True` and `pool_recycle=3600` for resilience
+- `SecurityHeadersMiddleware` injects HSTS, nosniff, DENY frame, XSS protection, and Referrer-Policy on every response
+- `X-API-Key` header is required when `API_KEYS` env var is set (non-empty)
 
 ## Testing
 
@@ -155,7 +167,7 @@ The CD workflow also includes a Fly.io deploy job. Add `FLY_API_TOKEN` as a GitH
 fly auth token   # generates the token to add as FLY_API_TOKEN secret
 ```
 
-The `fly.toml` at repo root configures a `performance-2x` VM with health checks, auto-scaling (0–3 instances), and persistent Postgres volume mounting.
+The `fly.toml` at repo root configures a `performance-2x` VM with health checks and auto-scaling (0–3 instances).
 
 ### Other deployment targets (not yet automated)
 

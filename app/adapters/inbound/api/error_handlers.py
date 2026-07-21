@@ -14,6 +14,8 @@ logger = structlog.get_logger()
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    """Register domain-exception-to-HTTP-response mappings on the FastAPI app."""
+
     @app.exception_handler(AuthenticationError)
     async def _handle_auth(request: Request, exc: AuthenticationError) -> JSONResponse:
         logger.warning("auth_failed", path=request.url.path)

@@ -36,6 +36,7 @@ logger = structlog.get_logger()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """FastAPI lifespan: initialise adapters on startup, clean up on shutdown."""
     logger.info("startup", msg="Building vectorstore and RAG chain")
     vector_store = LangchainPgVectorStore()
     chat_model = OpenRouterChatModel()

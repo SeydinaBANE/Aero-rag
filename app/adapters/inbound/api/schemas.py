@@ -4,6 +4,8 @@ from pydantic import BaseModel, Field
 
 
 class QueryRequest(BaseModel):
+    """Inbound schema for POST /v1/query."""
+
     question: str = Field(
         ..., min_length=3, max_length=2000, description="Natural-language question"
     )
@@ -11,6 +13,8 @@ class QueryRequest(BaseModel):
 
 
 class SourceDocument(BaseModel):
+    """A cited source document returned in a query response."""
+
     doc: str = Field(..., description="Source document name or URL")
     page: int | None = Field(default=None, description="Page number within the document")
     excerpt: str = Field(..., description="Relevant excerpt from the source")
@@ -18,6 +22,8 @@ class SourceDocument(BaseModel):
 
 
 class QueryResponse(BaseModel):
+    """Outbound schema for POST /v1/query."""
+
     answer: str = Field(..., description="Grounded answer with citations")
     sources: list[SourceDocument] = Field(default_factory=list)
     model: str = Field(..., description="LLM model used")
@@ -25,6 +31,8 @@ class QueryResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
+    """Outbound schema for GET /health."""
+
     status: str
     db: str
     model: str

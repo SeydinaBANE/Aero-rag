@@ -40,10 +40,12 @@ POST /v1/query
 Hexagonal architecture — domain logic is isolated from infrastructure:
 
 ```
-                    ┌──────────────────────────────┐
-                    │     Inbound Adapters          │
-                    │   FastAPI (/v1/query, /health)│
-                    └──────────────┬───────────────┘
+                    ┌──────────────────────────────────┐
+                    │       Inbound Adapters            │
+                    │  SecurityHeadersMiddleware        │
+                    │  FastAPI (/v1/query, /health)     │
+                    │  verify_api_key (X-API-Key auth)  │
+                    └──────────────┬───────────────────┘
                                    │
                     ┌──────────────▼───────────────┐
                     │     Application Services      │
@@ -61,13 +63,14 @@ Hexagonal architecture — domain logic is isolated from infrastructure:
    │    Outbound      │  │    Outbound     │  │    Outbound     │
    │  pgvector/PG     │  │  OpenRouter LLM │  │  LangChain      │
    │  (LangChain)     │  │  (ChatOpenAI)   │  │  TextSplitter   │
+   │  + tenacity      │  │  + tenacity     │  │                 │
    └─────────────────┘  └─────────────────┘  └─────────────────┘
 
    Domain layer (pure dataclasses, no framework deps):
      SourceUrl · DocumentChunk · Answer · RetrievedChunk · HealthStatus
 
-Ingestion pipeline (Airflow @daily or CLI):
-  EASA/FAA PDFs → PdfUrlDocumentLoader → chunk(512) → dedup → upsert
+   Ingestion pipeline (Airflow @daily or CLI):
+     EASA/FAA PDFs → PdfUrlDocumentLoader → chunk(512) → dedup → upsert
 ```
 
 ---
@@ -81,11 +84,15 @@ Ingestion pipeline (Airflow @daily or CLI):
 | LLM | OpenRouter (Claude, GPT-4o…) |
 | Embeddings | `sentence-transformers/all-mpnet-base-v2` (768-dim, CPU) |
 | Vector DB | pgvector (PostgreSQL 16) |
+| Retry | tenacity (exponential backoff) |
+| Rate limiting | slowapi |
+| Logging | structlog (structured JSON) |
+| HTTP client | httpx |
 | Orchestration | Apache Airflow |
 | Infra | Docker multi-stage + docker-compose |
 | Quality | ruff · mypy strict · bandit · pre-commit |
 | CI | GitHub Actions (lint + security + tests) |
-| CD | GitHub Actions → GHCR (`ghcr.io/seydinabane/aerorag`) |
+| CD | GitHub Actions → GHCR + Fly.io |
 
 ---
 
@@ -118,13 +125,14 @@ make run         # FastAPI on :8000
 ```bash
 curl -X POST http://localhost:8000/v1/query \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: your-api-key" \
   -d '{"question": "What does ICAO Annex 6 require for maintenance programmes?"}'
 ```
 
 ### Run tests
 
 ```bash
-make test    # 17 tests, ≥80% coverage gate
+make test    # 76 tests, ≥80% coverage gate
 make lint    # ruff + mypy + bandit + detect-secrets
 make audit   # pip-audit + bandit security scan
 ```
@@ -181,6 +189,7 @@ aerorag/
 │       │   ├── schemas.py
 │       │   ├── dependencies.py
 │       │   ├── error_handlers.py
+│       │   ├── auth.py
 │       │   └── rate_limit.py
 │       └── outbound/              # Infrastructure implementations
 │           ├── langchain_vectorstore.py   # pgvector adapter (VectorStorePort)
@@ -210,12 +219,19 @@ aerorag/
 | `OPENROUTER_API_KEY` | ✅ | — | OpenRouter API key |
 | `POSTGRES_PASSWORD` | ✅ | — | Postgres password (docker-compose only) |
 | `DATABASE_URL` | ✅ | — | `postgresql+asyncpg://user:pass@host:5432/db` |
+| `API_KEYS` | — | `""` (no auth) | Comma-separated API keys; `X-API-Key` header required when set |
 | `OPENROUTER_MODEL` | — | `anthropic/claude-sonnet-4-6` | LLM model via OpenRouter |
+| `OPENROUTER_BASE_URL` | — | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
 | `EMBEDDING_MODEL` | — | `sentence-transformers/all-mpnet-base-v2` | HuggingFace embedding model |
+| `EMBEDDING_DIMENSION` | — | `768` | Embedding vector dimension |
 | `RETRIEVER_TOP_K` | — | `5` | Number of chunks retrieved per query |
 | `RETRIEVER_SCORE_THRESHOLD` | — | `0.5` | Minimum similarity score to include a chunk |
+| `LLM_TIMEOUT` | — | `60` | LLM request timeout in seconds |
+| `DB_POOL_SIZE` | — | `5` | pgvector connection pool size |
+| `DB_MAX_OVERFLOW` | — | `10` | pgvector max overflow connections |
 | `RATE_LIMIT` | — | `20/minute` | Per-IP rate limit |
 | `CORS_ORIGINS` | — | `["http://localhost:3000"]` | Allowed CORS origins |
+| `LOG_LEVEL` | — | `INFO` | Log level |
 
 See `.env.example` for the full list.
 

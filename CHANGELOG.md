@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Structured error logging via structlog in exception handlers
 - Fly.io deployment config (`fly.toml`) with auto-scaling and health checks
 - Trivy vulnerability scanner in CD pipeline
-- Coverage gate enforced in CI (`--cov-fail-under=80`)
+- Coverage gate enforced in CI via `--cov-fail-under=80` (dual-enforced: pyproject.toml + CI command)
 - `uv.lock` for reproducible builds
 - Fly.io deploy job in CD pipeline (uses `FLY_API_TOKEN` secret)
 

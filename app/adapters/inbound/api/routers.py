@@ -31,6 +31,7 @@ async def query(
     _auth: None = Depends(verify_api_key),
     query_service: RagQueryService | None = Depends(get_query_service),
 ) -> QueryResponse:
+    """Answer a natural-language aviation question with cited sources."""
     if query_service is None:
         raise RagChainNotReadyError("RAG chain not initialised")
 
@@ -63,6 +64,7 @@ async def query(
 async def health(
     query_service: RagQueryService | None = Depends(get_query_service),
 ) -> HealthResponse:
+    """Return API and database health status."""
     if query_service is None:
         raise RagChainNotReadyError("RAG chain not initialised")
 

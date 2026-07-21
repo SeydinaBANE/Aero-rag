@@ -20,7 +20,14 @@ SECURITY_HEADERS: dict[str, str] = {
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Injects security headers on every HTTP response.
+
+    Headers: HSTS, X-Content-Type-Options (nosniff), X-Frame-Options (DENY),
+    X-XSS-Protection, and Referrer-Policy.
+    """
+
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Forward the request and attach security headers to the response."""
         response = await call_next(request)
         for header, value in SECURITY_HEADERS.items():
             response.headers[header] = value
@@ -31,6 +38,7 @@ async def correlation_id_middleware(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    """Bind a correlation ID (from X-Request-ID header or generated) and log request duration."""
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     structlog.contextvars.bind_contextvars(request_id=request_id)
 
