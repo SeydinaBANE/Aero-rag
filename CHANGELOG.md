@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Refactored to hexagonal architecture (ports & adapters): `app/domain/`, `app/ports/`, `app/application/`, `app/adapters/inbound|outbound/`
+- Removed dead code: old `ingestion/loaders/` (easa.py, faa.py) superseded by `PdfUrlDocumentLoader` adapter
+- Fixed broken imports in `scripts/seed_db.py` and `tests/test_pipeline.py`
+- Updated documentation (README, CLAUDE.md) to reflect hexagonal structure
+
 ## [0.1.0] - 2026-05-28
 
 ### Added

@@ -10,100 +10,35 @@ from __future__ import annotations
 
 import argparse
 import logging
-from typing import Any
 
-from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_postgres import PGVector
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-
-from app.config import settings
-from ingestion.loaders import easa, faa
+from app.adapters.outbound.langchain_chunker import LangChainRecursiveChunker
+from app.adapters.outbound.langchain_vectorstore import LangchainPgVectorStore
+from app.adapters.outbound.pdf_document_loader import PdfUrlDocumentLoader
+from app.application.ingestion_service import IngestionService
+from app.domain.exceptions import UnknownIngestionSourceError
+from app.ports.document_loader import DocumentLoaderPort
+from ingestion.sources.easa import EASA_SOURCES
+from ingestion.sources.faa import FAA_SOURCES
 
 logger = logging.getLogger(__name__)
 
-SOURCES: dict[str, Any] = {
-    "easa": easa,
-    "faa": faa,
+SOURCES: dict[str, DocumentLoaderPort] = {
+    "easa": PdfUrlDocumentLoader(EASA_SOURCES),
+    "faa": PdfUrlDocumentLoader(FAA_SOURCES),
 }
-
-COLLECTION_NAME = "aviation_docs"
-
-_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=512,
-    chunk_overlap=64,
-    separators=["\n\n", "\n", ".", " "],
-)
-
-
-def _sync_connection_string() -> str:
-    url = settings.database_url.removeprefix("postgresql+asyncpg://")
-    return f"postgresql+psycopg://{url}"
-
-
-def build_embeddings() -> HuggingFaceEmbeddings:
-    return HuggingFaceEmbeddings(
-        model_name=settings.embedding_model,
-        model_kwargs={"device": "cpu"},
-        encode_kwargs={"normalize_embeddings": True},
-    )
-
-
-def _deduplicate(docs: list[Document], vectorstore: PGVector) -> list[Document]:
-    """Filter out chunks whose content_hash already exists in the store."""
-    existing_hashes: set[str] = set()
-    try:
-        results = vectorstore.similarity_search("", k=10000, filter={})
-        existing_hashes = {
-            doc.metadata.get("content_hash", "")
-            for doc in results
-            if doc.metadata.get("content_hash")
-        }
-    except Exception:
-        logger.debug("Could not fetch existing hashes; treating store as empty")
-
-    new_docs = [doc for doc in docs if doc.metadata.get("content_hash") not in existing_hashes]
-    logger.info(
-        "dedup: %d total, %d already indexed, %d new",
-        len(docs),
-        len(docs) - len(new_docs),
-        len(new_docs),
-    )
-    return new_docs
 
 
 def run(source_names: list[str]) -> dict[str, int]:
     for name in source_names:
         if name not in SOURCES:
-            raise ValueError(f"Unknown source: {name}. Available: {list(SOURCES)}")
+            raise UnknownIngestionSourceError(name, list(SOURCES))
 
-    embeddings = build_embeddings()
-    vectorstore = PGVector(
-        embeddings=embeddings,
-        collection_name=COLLECTION_NAME,
-        connection=_sync_connection_string(),
-        use_jsonb=True,
+    service = IngestionService(
+        vector_store=LangchainPgVectorStore(),
+        chunker=LangChainRecursiveChunker(),
+        loaders=SOURCES,
     )
-
-    stats: dict[str, int] = {}
-
-    for name in source_names:
-        loader = SOURCES[name]
-        logger.info("Loading source: %s", name)
-        raw_docs = loader.load()
-
-        chunks = _splitter.split_documents(raw_docs)
-        new_chunks = _deduplicate(chunks, vectorstore)
-
-        if new_chunks:
-            vectorstore.add_documents(new_chunks)
-            logger.info("Indexed %d new chunks for '%s'", len(new_chunks), name)
-        else:
-            logger.info("No new chunks for '%s'", name)
-
-        stats[name] = len(new_chunks)
-
-    return stats
+    return service.run(source_names)
 
 
 def main() -> None:

@@ -35,14 +35,14 @@ python -m ingestion.pipeline --source easa   # or faa, or all
 
 ### Request flow
 
-`POST /v1/query` → `app/main.py` → `build_chain()` (LangChain) → retriever fetches top-k chunks from pgvector → OpenRouter LLM → `QueryResponse` with citations.
+`POST /v1/query` → `app/adapters/inbound/api/routers.py` → `RagQueryService.answer()` (application layer) → `VectorStorePort.search()` fetches top-k chunks → `ChatModelPort.generate()` via OpenRouter LLM → domain `Answer` with citations → `QueryResponse` Pydantic schema.
 
-The `_chain` and `_vectorstore` are module-level globals populated during the FastAPI `lifespan` startup. The chain is **synchronous** (LangChain/PGVector uses psycopg, not asyncpg) and is invoked via `asyncio.run_in_executor` to avoid blocking the event loop.
+Wiring happens in `app/main.py` lifespan: outbound adapters (pgvector, OpenRouter) are instantiated and injected into `RagQueryService`. The query service is **synchronous** (LangChain/PGVector uses psycopg, not asyncpg) and is invoked via `asyncio.run_in_executor` to avoid blocking the event loop.
 
 ### Sync vs. async split
 
 - All API handlers are `async def` — the app is async FastAPI.
-- The pgvector store (LangChain `PGVector`) uses a **sync** `postgresql+psycopg://` connection string; `app/rag/chain.py:_sync_connection_string()` rewrites the async URL for this purpose.
+- The pgvector store (LangChain `PGVector`) uses a **sync** `postgresql+psycopg://` connection string; `app/adapters/outbound/langchain_vectorstore.py:sync_connection_string()` rewrites the async URL for this purpose.
 - The `DATABASE_URL` env var must always be `postgresql+asyncpg://...` — the sync rewrite happens internally.
 
 ### Embedding model
@@ -57,15 +57,28 @@ The `_chain` and `_vectorstore` are module-level globals populated during the Fa
 
 | Path | Role |
 |---|---|
-| `app/main.py` | FastAPI app, lifespan, v1 router, rate limiting (slowapi) |
+| `app/main.py` | Composition root — FastAPI lifespan, v1 router, rate limiting (slowapi) |
 | `app/config.py` | `Settings` (pydantic-settings) — all env vars validated at startup |
-| `app/models.py` | `QueryRequest`, `QueryResponse`, `SourceDocument`, `HealthResponse` |
 | `app/middleware.py` | Correlation ID injection, structured request logging |
-| `app/rag/chain.py` | `build_chain()` — LangChain LCEL pipeline; `build_vectorstore()` |
-| `app/rag/retriever.py` | `similarity_score_threshold` retriever (top-k + score threshold) |
-| `app/rag/prompts.py` | Citation-enforcing system prompt |
-| `ingestion/pipeline.py` | chunk → embed → upsert, idempotent via content_hash |
-| `ingestion/loaders/` | `load() -> list[Document]` per source (easa, faa) |
+| `app/domain/models.py` | Pure dataclasses: `SourceUrl`, `DocumentChunk`, `Answer`, `RetrievedChunk`, `HealthStatus` |
+| `app/domain/exceptions.py` | `RagChainNotReadyError`, `LLMGenerationError`, `UnknownIngestionSourceError` |
+| `app/domain/prompts.py` | Citation-enforcing system prompt |
+| `app/ports/vector_store.py` | `VectorStorePort` — Protocol for search, add, dedup, ping |
+| `app/ports/chat_model.py` | `ChatModelPort` — Protocol for LLM generation |
+| `app/ports/chunker.py` | `ChunkerPort` — Protocol for document splitting |
+| `app/ports/document_loader.py` | `DocumentLoaderPort` — Protocol for document loading |
+| `app/application/query_service.py` | `RagQueryService` — orchestrates retrieval + LLM generation |
+| `app/application/ingestion_service.py` | `IngestionService` — orchestrates load + chunk + dedup + store |
+| `app/adapters/outbound/langchain_vectorstore.py` | pgvector adapter (`VectorStorePort`) |
+| `app/adapters/outbound/openrouter_chat_model.py` | OpenRouter LLM adapter (`ChatModelPort`) |
+| `app/adapters/outbound/langchain_chunker.py` | Text splitter adapter (`ChunkerPort`) |
+| `app/adapters/outbound/pdf_document_loader.py` | PDF loader adapter (`DocumentLoaderPort`) |
+| `app/adapters/inbound/api/routers.py` | FastAPI endpoints (`/v1/query`, `/health`) |
+| `app/adapters/inbound/api/schemas.py` | Pydantic request/response models |
+| `app/adapters/inbound/api/dependencies.py` | FastAPI DI for `RagQueryService` |
+| `app/adapters/inbound/api/error_handlers.py` | Maps domain exceptions to HTTP status codes |
+| `ingestion/pipeline.py` | CLI entry point — wires adapters → `IngestionService` |
+| `ingestion/sources/` | Document source definitions (`SourceUrl` dataclasses) |
 | `ingestion/dags/` | Airflow DAG for daily corpus refresh |
 
 ## Conventions
@@ -81,9 +94,15 @@ The `_chain` and `_vectorstore` are module-level globals populated during the Fa
 
 ```bash
 pytest tests/test_api.py       # API tests (mocked chain/vectorstore)
-pytest tests/test_pipeline.py  # integration (real Postgres via testcontainers)
-pytest tests/test_chain.py     # RAG chain unit tests
-pytest tests/test_loaders.py   # loader unit tests
+pytest tests/test_pipeline.py  # pipeline wiring tests
+pytest tests/test_domain.py    # domain model + prompt unit tests
+pytest tests/test_application_query_service.py     # query service unit tests
+pytest tests/test_application_ingestion_service.py  # ingestion service unit tests
+pytest tests/test_adapters_inbound_api.py           # API schema + error handler tests
+pytest tests/test_adapters_langchain_vectorstore.py # pgvector adapter tests
+pytest tests/test_adapters_openrouter_chat_model.py # LLM adapter tests
+pytest tests/test_adapters_langchain_chunker.py     # chunker adapter tests
+pytest tests/test_adapters_pdf_document_loader.py   # PDF loader adapter tests
 ```
 
 Integration tests spin a real `pgvector/pgvector:pg16` container via `testcontainers`. They are slower (~20s) but are the source of truth for retrieval correctness. The session-scoped `postgres_container` fixture in `tests/conftest.py` is shared across all integration tests.
@@ -142,7 +161,7 @@ docker run -p 8000:8000 \
 
 ## Adding a new document source
 
-1. Create `ingestion/loaders/your_source.py` implementing `load() -> list[Document]`; set `content_hash` in each document's metadata for deduplication.
-2. Register it in `ingestion/pipeline.py` `SOURCES` dict.
+1. Create `ingestion/sources/your_source.py` defining a `list[SourceUrl]`.
+2. Register it in `ingestion/pipeline.py` `SOURCES` dict using `PdfUrlDocumentLoader`.
 3. Add a test in `tests/test_pipeline.py`.
 4. Update the Airflow DAG if the source needs a different refresh schedule.
