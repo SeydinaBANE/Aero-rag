@@ -17,7 +17,7 @@ from app.adapters.outbound.langchain_vectorstore import LangchainPgVectorStore
 from app.adapters.outbound.openrouter_chat_model import OpenRouterChatModel
 from app.application.query_service import RagQueryService
 from app.config import settings
-from app.middleware import correlation_id_middleware
+from app.middleware import SecurityHeadersMiddleware, correlation_id_middleware
 
 structlog.configure(
     wrapper_class=structlog.make_filtering_bound_logger(
@@ -62,6 +62,7 @@ app.state.query_service = None
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
 register_exception_handlers(app)
 
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
